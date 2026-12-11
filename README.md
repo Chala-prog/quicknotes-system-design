@@ -1,45 +1,49 @@
-# QuickNotes System Design & API Integration
+# QuickNotes - System Design (Project 2)
 
-Welcome to the **QuickNotes** engineering repository. This project demonstrates the evolution of QuickNotes from a client-side, browser-only web application to a production-ready online service designed to support 1,000,000+ active users.
+This repository contains the QuickNotes API client and the system
+design documents for scaling QuickNotes from a browser-only app to an
+online service for 1 million users.
 
----
+## API client
 
-## 📌 Project Overview
+A small page that talks to the JSONPlaceholder practice API. It loads
+notes (GET), creates notes (POST) and deletes notes (DELETE), with
+loading, success, error and empty states.
 
-This repository encompasses two primary deliverables:
-1. **Frontend API Integration (Proof of Concept):** A vanilla JavaScript interface demonstrating complete CRUD integration (GET, POST, DELETE) against the practice REST API (`JSONPlaceholder`).
-2. **Backend Engineering & System Design Documentation:** Production specs and architectural blueprints created for the backend engineering team to build the scalable service.
+**Run it:**
 
----
-
-## 🛠️ Repository Structure
-
-```text
-.
-├── index.html            # Main UI container for QuickNotes
-├── style.css             # Application styling and status indicators
-├── api.js                # Frontend API fetch, rendering, and state handlers
-├── README.md             # Project documentation and setup guide
-└── docs/                 # Backend system design specifications
-    ├── api-design.md     # Production REST API specs & JSON schemas
-    ├── data-model.md     # PostgreSQL schema, DDL, indexes & SQL choices
-    └── architecture.md   # Capacity estimates, C4 diagrams, and SPOF analysis
+```bash
+git clone https://github.com/Chala-prog/quicknotes-system-design.git
+cd quicknotes-system-design
 ```
 
+Open the folder in VS Code, then right-click `index.html` →
+**Open with Live Server** (or open `index.html` directly in a browser).
 
----
+> **Note:** JSONPlaceholder is a fake API. Created notes are not really
+> saved on the server, so the client marks them as local
+> (see the comments in `api.js`).
 
-   ## How to Run the API Client
+## Project structure
 
-1. **Clone the Repository:**
-   
-   git clone [https://github.com/Chala-prog/quicknotes-system-design.git](https://github.com/Chala-prog/quicknotes-system-design.git)
-cd quicknotes-system-design  
+```
+.
+├── index.html     # page structure
+├── style.css      # styling and status colours
+├── api.js         # fetch calls, rendering, state handling
+└── docs/          # design documents
+```
 
+## Design documents
 
----
+- [API design](docs/api-design.md) - endpoints, validation, error format
+- [Data model](docs/data-model.md) - PostgreSQL schema, indexes, SQL vs NoSQL
+- [Architecture](docs/architecture.md) - load estimate, diagram, request flows, trade-offs
+
 ## What I Learned
 
-1. **RESTful API Integration & Client State:** Learned how to structure reusable asynchronous wrappers around `fetch` requests and present clear visual feedback across loading, error, success, and empty state events.
-2. **Relational Data Modeling:** Gained hands-on experience designing normalized $1:N$ and $N:M$ SQL schemas with primary keys, foreign key constraints, partial indexes, and full-text search capabilities.
-3. **Distributed System Architecture:** Deepened my understanding of scaling web services to 1M daily active users through CDN edge caching, load balancing, multi-AZ database read replication, and asynchronous message queue processing.
+- How HTTP methods, status codes and JSON work together in a REST API
+- How to use `fetch` with async/await, and why to check `response.ok`
+- How to model users, notes and tags with primary and foreign keys
+- Why caching, load balancers and read replicas help a read-heavy app
+- That every design decision is a trade-off that should be explained

@@ -1,51 +1,42 @@
 <!DOCTYPE html>
 <html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>QuickNotes System Design</title>
-  <link rel="stylesheet" href="style.css" />
-  <script src="api.js" defer></script>
-</head>
-<body>
-  <main class="container">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>QuickNotes - API Client</title>
+    <link rel="stylesheet" href="style.css" />
+    <script src="api.js" defer></script>
+  </head>
+  <body>
     <header>
       <h1>QuickNotes</h1>
-      <button id="load-btn">Load notes</button>
+      <p>API client demo (practice server: JSONPlaceholder)</p>
     </header>
 
-    <p id="status" role="status" aria-live="polite"></p>
+    <main>
+      <section class="card">
+        <h2>Create a note</h2>
+        <form id="note-form">
+          <label for="title-input">Title (required, max 100 characters)</label>
+          <input type="text" id="title-input" autocomplete="off" />
 
-    <section class="create-note-section">
-      <h2>Create New Note</h2>
-      <form id="note-form">
-        <div class="form-group">
-          <label for="title-input">Title *</label>
-          <input 
-            type="text" 
-            id="title-input" 
-            name="title" 
-            maxlength="100" 
-            placeholder="Enter note title (max 100 characters)" 
-            required 
-          />
-        </div>
+          <label for="body-input">Details (optional)</label>
+          <textarea id="body-input" rows="3"></textarea>
 
-        <div class="form-group">
-          <label for="body-input">Body (optional)</label>
-          <textarea 
-            id="body-input" 
-            name="body" 
-            rows="3" 
-            placeholder="Enter note content..."
-          ></textarea>
-        </div>
+          <button type="submit" id="submit-btn">Create note</button>
+        </form>
+      </section>
 
-        <button type="submit" id="submit-btn">Create Note</button>
-      </form>
-    </section>
+      <section class="card">
+        <h2>Notes on the server</h2>
+        <button type="button" id="load-btn">Load notes</button>
+        <p id="status" class="status" aria-live="polite"></p>
+        <ul id="notes-list"></ul>
+      </section>
+    </main>
 
-    <ul id="notes-list" class="notes-list"></ul>
-  </main>
-</body>
+    <footer>
+      <p>&copy; 2026 QuickNotes &middot; Web Foundations Project 2</p>
+    </footer>
+  </body>
 </html>

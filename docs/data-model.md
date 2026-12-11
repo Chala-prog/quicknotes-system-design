@@ -1,95 +1,114 @@
-# QuickNotes Data Model Document
+# QuickNotes Data Model
 
-## 1. Relational Entity Overview
-To support 1,000,000+ active users with strong data integrity, row-level isolation, and flexible text search, QuickNotes uses a relational relational database model consisting of four core entities:
+We use a **relational (SQL) database - PostgreSQL**.
 
-1. **Users (`users`)**: Represents registered account holders storing authentication credentials and account state.
-2. **Notes (`notes`)**: Primary content entity storing titles, body text, status flags (e.g., soft-delete), and ownership keys.
-3. **Tags (`tags`)**: Categorization labels created by users to group related notes.
-4. **Note Tags (`note_tags`)**: Associative junction table enabling many-to-many relationships between notes and tags.
+## Entities
 
-### Entity Relationships
-- **Users to Notes:** `1 : N` (One user owns zero or many notes; each note belongs to exactly one user).
-- **Users to Tags:** `1 : N` (One user can create multiple tags; tags are scoped per user to ensure multi-tenancy isolation).
-- **Notes to Tags:** `N : M` (A note can have multiple tags, and a single tag can be assigned to multiple notes via the `note_tags` junction table).
+**users** - people with an account
 
----
+| Column        | Type      | Rules                                  |
+|---------------|-----------|----------------------------------------|
+| id            | integer   | Primary key                            |
+| name          | text      | Required                               |
+| email         | text      | Required, unique                       |
+| password_hash | text      | Required (never store plain passwords) |
+| created_at    | timestamp | Defaults to now                        |
 
-## 2. PostgreSQL Schema Definition (CREATE TABLE)
+**notes** - one note belongs to one user
 
-```sql
--- Enable UUID extension for globally unique IDs
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+| Column     | Type      | Rules                                 |
+|------------|-----------|---------------------------------------|
+| id         | integer   | Primary key                           |
+| user_id    | integer   | Foreign key → users.id, required      |
+| text       | text      | Required, max 200 characters          |
+| category   | text      | personal / work / study               |
+| created_at | timestamp | Defaults to now                       |
+| updated_at | timestamp | Defaults to now                       |
 
--- 1. Users Table
-CREATE TABLE users (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    email VARCHAR(255) NOT NULL UNIQUE,
-    password_hash VARCHAR(255) NOT NULL,
-    full_name VARCHAR(100) NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
+**tags** - labels such as "urgent" (id, name - name is unique)
 
--- 2. Notes Table
-CREATE TABLE notes (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    title VARCHAR(100) NOT NULL,
-    body TEXT,
-    is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
+**note_tags** - join table linking notes and tags (note_id, tag_id)
 
--- 3. Tags Table
-CREATE TABLE tags (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    name VARCHAR(50) NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT unique_user_tag UNIQUE (user_id, name)
-);
+## Relationships
 
--- 4. Note Tags Junction Table (Many-to-Many)
-CREATE TABLE note_tags (
-    note_id UUID NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
-    tag_id UUID NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (note_id, tag_id)
-);
--- Index active user notes ordered by newest first (Supports GET /notes pagination)
-CREATE INDEX idx_notes_user_active_created 
-ON notes (user_id, created_at DESC) 
-WHERE is_deleted = FALSE;
+- **users → notes: one-to-many.** One user has many notes; each note
+  has exactly one owner (`notes.user_id`).
+- **notes ↔ tags: many-to-many.** A note can have many tags and a tag
+  can be used on many notes, so the `note_tags` table stores pairs.
 
--- Full-text search index for searching note content efficiently
-CREATE INDEX idx_notes_fts 
-ON notes USING gin(to_tsvector('english', title || ' ' || COALESCE(body, '')));
+## SQL schema
 
--- Foreign key lookup optimization on junction table
-CREATE INDEX idx_note_tags_tag_id ON note_tags (tag_id);
-SELECT id, title, body, created_at, updated_at
-FROM notes
-WHERE user_id = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'
-  AND is_deleted = FALSE
-ORDER BY created_at DESC
-LIMIT 20 OFFSET 0;
-SELECT 
-    n.id AS note_id,
-    n.title,
-    n.body,
-    n.created_at,
-    COALESCE(ARRAY_AGG(t.name) FILTER (WHERE t.name IS NOT NULL), '{}') AS tags
-FROM notes n
-LEFT JOIN note_tags nt ON n.id = nt.note_id
-LEFT JOIN tags t ON nt.tag_id = t.id
-WHERE n.id = 'd3b07384-d113-424a-a567-d6e3c0428d00'
-  AND n.user_id = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'
-  AND n.is_deleted = FALSE
-GROUP BY n.id;
-UPDATE notes
-SET is_deleted = TRUE, 
-    updated_at = CURRENT_TIMESTAMP
-WHERE id = 'd3b07384-d113-424a-a567-d6e3c0428d00'
-  AND user_id = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';
+    CREATE TABLE users (
+      id            SERIAL PRIMARY KEY,
+      name          TEXT NOT NULL,
+      email         TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      created_at    TIMESTAMP NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE notes (
+      id         SERIAL PRIMARY KEY,
+      user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      text       TEXT NOT NULL CHECK (char_length(text) BETWEEN 1 AND 200),
+      category   TEXT NOT NULL DEFAULT 'personal'
+                 CHECK (category IN ('personal', 'work', 'study')),
+      created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE tags (
+      id   SERIAL PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE
+    );
+
+    CREATE TABLE note_tags (
+      note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+      tag_id  INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+      PRIMARY KEY (note_id, tag_id)
+    );
+
+`SERIAL` is PostgreSQL's auto-numbering integer (1, 2, 3...).
+
+## Example queries
+
+    -- 1. A user's notes, newest first, 20 per page (page 1)
+    SELECT id, text, category, created_at
+    FROM notes
+    WHERE user_id = 1
+    ORDER BY created_at DESC
+    LIMIT 20 OFFSET 0;
+
+    -- 2. A user's notes with the tag "urgent" (JOIN)
+    SELECT notes.id, notes.text
+    FROM notes
+    JOIN note_tags ON note_tags.note_id = notes.id
+    JOIN tags      ON tags.id = note_tags.tag_id
+    WHERE notes.user_id = 1 AND tags.name = 'urgent';
+
+    -- 3. Number of notes per category for a user
+    SELECT category, COUNT(*) AS total
+    FROM notes
+    WHERE user_id = 1
+    GROUP BY category;
+
+`LIMIT 20 OFFSET 0` returns 20 rows starting from the first one; page 2
+would use `OFFSET 20`. This is how pagination is done in SQL.
+
+## Indexes
+
+    CREATE INDEX idx_notes_user_created ON notes (user_id, created_at DESC);
+
+Almost every request is "get this user's notes, newest first". This
+index lets the database jump straight to one user's notes already in
+date order, instead of scanning every note in the table. Primary keys
+and UNIQUE columns (like `email` and `tags.name`) are indexed automatically.
+
+## Why SQL instead of NoSQL?
+
+Our data is well structured (users, notes, tags) with clear
+relationships and rules (every note needs an owner, text max 200
+characters, valid categories). A relational database enforces these
+rules for us and handles the many-to-many tags relationship with JOINs.
+Our estimate (~180 GB per year) fits comfortably in one PostgreSQL
+primary with read replicas. A document database could be reconsidered
+if notes later hold very flexible content such as images or checklists.

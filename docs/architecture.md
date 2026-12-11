@@ -1,113 +1,98 @@
-# QuickNotes System Architecture Document
+# QuickNotes Architecture (1 Million Users)
 
-## 1. System Requirements & Capacity Estimates
+## 1. Requirements
 
-### Functional Requirements
-- **Authentication:** Secure user signup, login, and JWT token management.
-- **Note Management:** Create, read, update, list (paginated), and soft-delete notes.
-- **Search & Tagging:** Tag notes and perform search queries across titles and content.
+**Functional**
+- Users can sign up and log in.
+- Users can create, read, update, delete and search their notes.
+- Notes sync across all of a user's devices.
 
-### Non-Functional Requirements
-- **Scale:** Support 1,000,000 daily active users (DAU).
-- **Availability:** 99.9% uptime (max ~8.7 hours downtime/year).
-- **Latency:** Read operations < 50ms (p95), write operations < 100ms (p95).
-- **Security:** Encrypted transport (TLS 1.3), data at rest encryption (AES-256), strict row-level authorization.
+**Non-functional**
+- Note lists load in under 300 ms for most requests.
+- 99.9% availability (under ~9 hours of downtime per year).
+- Notes are never lost (backups + replication).
+- Users can only ever see their own notes (security).
 
----
+## 2. Load estimate
 
-### Traffic & Capacity Estimates
+- 1,000,000 users, 20% daily active = 200,000 DAU.
+- Writes: 200,000 × 5 notes = 1,000,000/day ≈ 10/s (peak ≈ 50/s).
+- Reads: 200,000 × 20 loads = 4,000,000/day ≈ 40/s (peak ≈ 200/s).
+- Storage: 1,000,000 notes/day × 500 bytes = 500 MB/day ≈ 180 GB/year.
+- Conclusion: read-heavy (4:1), so caching and read replicas help most.
 
-#### Load Assumptions
-- **Daily Active Users (DAU):** 1,000,000
-- **Average Read Requests / User / Day:** 20 (Note views, list fetches)
-- **Average Write Requests / User / Day:** 4 (Note creations, updates, deletes)
+## 3. Architecture diagram
 
-#### Queries Per Second (QPS)
-- **Total Read Queries / Day:** $1,000,000 \times 20 = 20,000,000$ reads/day
-- **Average Read QPS:** $20,000,000 / 86,400 \approx 231$ QPS
-- **Peak Read QPS (2x multiplier):** $\sim 462$ QPS
-- **Total Write Queries / Day:** $1,000,000 \times 4 = 4,000,000$ writes/day
-- **Average Write QPS:** $4,000,000 / 86,400 \approx 46$ QPS
-- **Peak Write QPS (2x multiplier):** $\sim 92$ QPS
+    Client (browser / phone)
+       │  1. DNS: api.quicknotes.com → load balancer IP
+       ├──────────────> CDN  (index.html, style.css, api.js)
+       │
+       v  HTTPS + JSON
+    Load balancer  (x2, active/standby)
+       │
+       ├──> App server 1 ──┐
+       ├──> App server 2 ──┼──> Cache (Redis)
+       └──> App server 3 ──┘
+                 │
+          writes │ reads            jobs
+                 v                   v
+    Primary DB ──replicates──> Read replica(s)     Queue ──> Worker
+    (PostgreSQL)                                  (emails, exports)
+       │
+       └──> Nightly backups (object storage)
 
-#### Storage Calculations
-- **Average Note Size:** 2 KB (Title + Body + Metadata)
-- **New Notes / Day:** $4,000,000$ notes/day
-- **Daily Data Ingestion:** $4,000,000 \times 2\text{ KB} = 8\text{ GB / day}$
-- **Annual Data Growth:** $8\text{ GB} \times 365 \approx 2.92\text{ TB / year}$
+## 4. Components and the problem each solves
 
----
+| Component | Problem it solves |
+|---|---|
+| DNS | Turns quicknotes.com into the IP addresses of our services. |
+| CDN | Static files load fast worldwide and do not load our servers. |
+| Load balancer (x2) | Spreads traffic, skips failed servers; standby avoids SPOF. |
+| App servers (3+, stateless) | Add servers for more traffic; one can fail safely. |
+| Cache (Redis) | Frequent reads (note lists) return in ~1 ms and spare the DB. |
+| Primary database | Single source of truth for all writes. |
+| Read replica(s) | Take read load off the primary; can be promoted if it fails. |
+| Queue + worker | Slow jobs (emails, exports) run in the background. |
+| Backups | Recover data after mistakes, bugs or disasters. |
 
-## 2. System Architecture Diagram
+## 5. Request flows
 
-[ Client Applications ]
-│ (Web / Mobile)
-▼
-[ Cloudflare CDN & DDoS Protection ]
-│
-▼
-[ AWS Application Load Balancer (ALB) ]
-│
-├───▶ [ API Gateway / Rate Limiter (Envoy) ]
-│       │
-│       ▼
-├───▶ [ QuickNotes Stateless API Service (EKS Container Fleet) ]
-│       │                      │                      │
-│       ▼                      ▼                      ▼
-│  [ Redis Cluster ]    [ Primary PostgreSQL ]  [ Read Replicas ]
-│  (Session & Caching)    (Writes)               (Reads)
-│                              │
-└──────────────────────────────┴──────────────▶ [ ElasticSearch / OpenSearch ]
-(Full-Text Indexing)
+**GET /notes (load my notes)**
+1. The client sends `GET /notes` with its token to the load balancer.
+2. The load balancer forwards it to a healthy app server.
+3. The app server checks the token and finds the user id (e.g. 1).
+4. It looks in the cache for `notes:user:1`.
+5. Cache hit: return the notes immediately (200 OK).
+6. Cache miss: query a read replica, store the result in the cache
+   for 5 minutes (TTL), then return it (200 OK).
 
----
+**POST /notes (create a note)**
+1. The client sends `POST /notes` with the JSON body and token.
+2. The load balancer forwards it to a healthy app server.
+3. The app server checks the token and validates the data
+   (400 Bad Request if invalid).
+4. It inserts the note into the **primary** database.
+5. It deletes `notes:user:1` from the cache so the next read is fresh.
+6. It returns 201 Created with the new note.
 
-## 3. Core Component Explanations
+## 6. Trade-offs
 
-1. **Client Applications (SPA Frontend):** Responsive Web app built with vanilla HTML/JS communicating over HTTPS/JSON.
-2. **Cloudflare CDN / Edge:** Terminates TLS 1.3, caches static frontend assets, suppresses DDoS attacks, and provides Web Application Firewall (WAF) filtering.
-3. **Application Load Balancer (ALB):** Distributes incoming API traffic across health-checked container instances in multiple Availability Zones (AZs).
-4. **Stateless API Gateway & Node.js/Go Microservices:** Scalable, containerized service instances deployed on Kubernetes (EKS). Autoscaled horizontally based on CPU/memory usage.
-5. **Redis Cache Cluster:** In-memory distributed store caching frequently accessed note lists (`TTL: 15m`) and enforcing user rate limits (120 req/min).
-6. **PostgreSQL Database Cluster:**
-   - **Primary Node:** Handles write transactions, enforces foreign key constraints, and replicates synchronously to standby replicas.
-   - **Read Replicas:** Distributed read instances scaling GET workloads across multiple AZs.
-7. **OpenSearch / ElasticSearch Cluster:** Asynchronous consumer indexing note content for multi-field search queries.
+1. **Freshness vs speed.** Reads come from the cache and replicas,
+   which can be a moment behind the primary. For a notes app this is
+   acceptable. To avoid confusion, the app shows the user's own new
+   note immediately from the POST response.
+2. **Simplicity vs scale.** We chose read replicas and a cache rather
+   than sharding. Sharding is not needed at 180 GB/year and would add
+   a lot of complexity; we will revisit it if data grows 20-50×.
+3. **Cost vs reliability.** Running two load balancers, three app
+   servers and a replica costs more than one server, but meets our
+   99.9% availability target.
 
----
+## 7. Avoiding single points of failure
 
-## 4. End-to-End Request Flows
-
-### 4.1 Write Path (`POST /v1/notes`)
-1. **Client Request:** User submits the note form; request hits Cloudflare and ALB.
-2. **Authentication & Rate Check:** API Gateway validates JWT signature and checks Redis token bucket rate limit.
-3. **Validation & Persist:** Stateless API container validates input (max 100 char title) and issues `INSERT INTO notes` to PostgreSQL Primary.
-4. **Cache Invalidation:** Server invalidates cached list keys for `user_id` in Redis.
-5. **Response:** Server returns `201 Created` with generated note UUID to the client.
-6. **Async Event:** Database CDC (Change Data Capture) pushes new note data to OpenSearch for background indexing.
-
-### 4.2 Read Path (`GET /v1/notes`)
-1. **Client Request:** Web app requests user's note list (`GET /v1/notes?page=1`).
-2. **Cache Lookup:** API server checks Redis using key `user:{id}:notes:page:1`.
-3. **Cache Hit:** If cached, return JSON directly (latency < 5ms).
-4. **Cache Miss:** If not cached, execute query on PostgreSQL Read Replica, populate Redis cache with a 15-minute TTL, and return JSON payload (latency < 35ms).
-
----
-
-## 5. Key System Trade-Offs
-
-- **Relational Integrity vs. Multi-Region Multi-Master:** Selected a single-region Primary PostgreSQL database with Read Replicas over Multi-Region Cassandra.
-  - *Trade-off:* Accepts slightly higher latency for cross-continent users in exchange for strict ACID guarantees, multi-table JOINs for tags, and elimination of distributed lock complexity.
-- **Cache Invalidation (Write-Through / Eviction) vs. Stale Reads:** Chosen aggressive cache key eviction on note mutation instead of long-lived polling caches.
-  - *Trade-off:* Marginally higher DB read load immediately following writes, ensuring users never see stale note edits.
-
----
-
-## 6. Single Point of Failure (SPOF) Analysis & Mitigations
-
-| System Component | Potential Failure Mode | Prevention & Mitigation Strategy |
-| :--- | :--- | :--- |
-| **Load Balancer (ALB)** | Regional AWS datacenter outage | AWS ALB natively deploys across multiple Availability Zones with automatic failover. |
-| **Primary PostgreSQL DB** | Hardware failure or corrupt disk on primary node | Amazon RDS Multi-AZ deployment with automatic failover to hot standby within 60 seconds; daily automated snapshots. |
-| **Redis Cache Cluster** | Cache node crash / OOM | Redis Replication Groups with Multi-AZ failover enabled. In total failure, app gracefully falls back directly to DB read replicas. |
-| **Stateless API Fleet** | Instance crash or high traffic burst | Kubernetes (EKS) Horizontal Pod Autoscaler (HPA) automatically provisions instances across AZs based on 70% CPU target threshold. |
+- Load balancers run as an active/standby pair.
+- At least 3 stateless app servers; failed ones are removed by health checks.
+- The primary database has a replica that can be promoted (failover).
+- Nightly backups are stored separately from the database servers.
+- The cache is an optimisation: if Redis fails, the app reads from the
+  database (slower, but still working).
